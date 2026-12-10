@@ -23,7 +23,7 @@ struct Settings {
   bool sdLog = false;
   String theme = "purple";
   String vehicle = "generic";
-  String adapterName = "OBDLink";
+  String adapterName = "B26";
   String startScreen = "last";
   String homeItems[4] = {"oil", "coolant", "boost", "rpm"};
 };
