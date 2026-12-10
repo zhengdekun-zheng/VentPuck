@@ -23,7 +23,7 @@ struct Settings {
   bool sdLog = false;
   String theme = "purple";
   String vehicle = "generic";
-  String adapterName = "B26";
+  String adapterName = "OBDII";
   String startScreen = "last";
   String homeItems[4] = {"oil", "coolant", "boost", "rpm"};
 };
@@ -34,6 +34,10 @@ extern uint8_t* g_logoPng;
 extern size_t g_logoLen;
 
 void settingsInit();
+
+void settingsSave();
+int wifiCount();
+bool vehicleHasBoost();
 
 void settingsSave();
 int wifiCount();
