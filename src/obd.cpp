@@ -165,6 +165,7 @@ static bool connectAdapter() {
   NimBLEScan* scan = NimBLEDevice::getScan();
   scan->setActiveScan(true);
   String want = "OBDII";
+  NimBLEAddress targetMac("35:FB:6B:71:79:3B");
   want.trim();
   want.toLowerCase();
   if (want.length()) Log.printf("Scanning for an adapter named '%s' (8 s)...\n", want.c_str());
@@ -181,7 +182,7 @@ static bool connectAdapter() {
                   advertisesSerial(d) ? " serial" : "");
     if (target) continue;
     name.toLowerCase();
-    if (want.length() ? name.indexOf(want) >= 0 : looksLikeObd(d, name)) target = d;
+    if (d->getAddress().toString() == targetMac.toString() || (want.length() && name.indexOf(want) >= 0) || looksLikeObd(d, name)) target = d;
   }
   if (!target) {
     Log.println("No adapter found. Is it plugged in, with the ignition on?");
