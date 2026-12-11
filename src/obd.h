@@ -1,9 +1,13 @@
-// Copyright © Charlie Howard 2026 All rights reserved
 #pragma once
 #include <Arduino.h>
 #include "dtc.h"
 
-enum ObdState : uint8_t { OBD_STARTING, OBD_SEARCHING, OBD_CONNECTED, OBD_LIVE };
+enum ObdState : uint8_t {
+  OBD_STARTING,
+  OBD_SEARCHING,
+  OBD_CONNECTED,
+  OBD_LIVE
+};
 
 enum ElmPhase : uint8_t {
   ELM_IDLE,
@@ -47,7 +51,9 @@ extern uint32_t cmdTimer;
 extern uint32_t lastDataTime;
 extern uint8_t wakeRetry;
 
-enum Metric : uint8_t { M_BOOST, M_OIL, M_COOLANT, M_RPM, M_SPEED, M_VOLTAGE, M_IAT, M_LOAD, M_THROTTLE };
+enum Metric : uint8_t {
+  M_BOOST, M_OIL, M_COOLANT, M_RPM, M_SPEED, M_VOLTAGE, M_IAT, M_LOAD, M_THROTTLE
+};
 constexpr int WANT_AMBIENT = 9;
 
 struct WantData {
@@ -67,7 +73,6 @@ struct DtcStatus {
 };
 extern DtcStatus g_dtc;
 
-// 新增函数声明（全局，不在类内部）
 void elmStartWakeup();
 void elmWakeLoop();
 void elmProcessReply(const String &line);
