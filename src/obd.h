@@ -67,16 +67,12 @@ struct DtcStatus {
 };
 extern DtcStatus g_dtc;
 
-// 函数声明（放在类、enum全部外面）
+// 新增函数声明（全局，不在类内部）
 void elmStartWakeup();
 void elmWakeLoop();
-void elmProcessReply(String line);
+void elmProcessReply(const String &line);
 
 void obdStart();
 void obdStop();
 void obdPause(bool pause);
 bool obdStopped();
-
-void elmStartWakeup();
-void elmWakeLoop();
-void elmProcessReply(const String &reply);
