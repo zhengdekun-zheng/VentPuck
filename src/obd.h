@@ -4,7 +4,27 @@
 #include "dtc.h"
 
 enum ObdState : uint8_t { OBD_STARTING, OBD_SEARCHING, OBD_CONNECTED, OBD_LIVE };
+enum ElmPhase : uint8_t {
+  ELM_IDLE,
+  SEND_ATZ,
+  WAIT_ATZ_OK,
+  SEND_ATE0,
+  WAIT_ATE0_OK,
+  SEND_ATL0,
+  WAIT_ATL0_OK,
+  SEND_ATST,
+  WAIT_ATST_OK,
+  SEND_ATSP,
+  WAIT_ATSP_OK,
+  ELM_ACTIVE
+};
 
+#define CMD_TIMEOUT       800
+#define NO_DATA_TIMEOUT   3000
+#define MAX_WAKE_RETRY    3
+
+struct LiveData {
+  volatile ObdState state = OBD_STARTING;
 struct LiveData {
   volatile ObdState state = OBD_STARTING;
   volatile float rpm = NAN;
@@ -22,7 +42,11 @@ struct LiveData {
 };
 
 extern LiveData g_live;
-
+extern ElmPhase elmPhase;
+extern bool elmReady;
+extern uint32_t cmdTimer;
+extern uint32_t lastDataTime;
+extern uint8_t wakeRetry;
 enum Metric : uint8_t { M_BOOST, M_OIL, M_COOLANT, M_RPM, M_SPEED, M_VOLTAGE, M_IAT, M_LOAD, M_THROTTLE };
 
 constexpr int WANT_AMBIENT = 9;
