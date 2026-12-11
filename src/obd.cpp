@@ -9,7 +9,11 @@
 #include <Preferences.h>
 #include <math.h>
 #include <esp_task_wdt.h>
-
+ElmPhase elmPhase = ELM_IDLE;
+uint8_t wakeRetry = 0;
+uint32_t cmdTimer = 0;
+uint32_t lastDataTime = 0;
+bool elmReady = false;
 static NimBLEClient* client = nullptr;
 static NimBLERemoteCharacteristic* txChar = nullptr;  // FFF2 (write)
 static NimBLERemoteCharacteristic* rxChar = nullptr;  // FFF1 (notify)
@@ -891,7 +895,110 @@ static void handleDtcCommand() {
     }
   }
 }
+void elmStartWakeup()
+{
+  elmPhase = SEND_ATZ;
+  wakeRetry = 0;
+  cmdTimer = millis();
+  elmReady = false;
+}
 
+void elmWakeLoop()
+{
+  if (client == nullptr)
+  {
+    elmPhase = ELM_IDLE;
+    elmReady = false;
+    return;
+  }
+
+  if (elmPhase == ELM_ACTIVE)
+  {
+    if (millis() - lastDataTime > NO_DATA_TIMEOUT)
+    {
+      elmReady = false;
+      elmPhase = SEND_ATZ;
+      wakeRetry = 0;
+      cmdTimer = millis();
+    }
+    return;
+  }
+
+  if (millis() - cmdTimer > CMD_TIMEOUT)
+  {
+    wakeRetry++;
+    if (wakeRetry >= MAX_WAKE_RETRY)
+    {
+      wakeRetry = 0;
+      cmdTimer = millis() + 3000;
+      elmPhase = SEND_ATZ;
+    }
+    else
+    {
+      cmdTimer = millis();
+      switch (elmPhase)
+      {
+        case WAIT_ATZ_OK:    elmPhase = SEND_ATZ; break;
+        case WAIT_ATE0_OK:   elmPhase = SEND_ATE0; break;
+        case WAIT_ATL0_OK:   elmPhase = SEND_ATL0; break;
+        case WAIT_ATST_OK:   elmPhase = SEND_ATST; break;
+        case WAIT_ATSP_OK:   elmPhase = SEND_ATSP; break;
+        default: break;
+      }
+    }
+  }
+
+  switch (elmPhase)
+  {
+    case SEND_ATZ:
+      txChar->setValue("ATZ\r");
+      txChar->notify();
+      elmPhase = WAIT_ATZ_OK;
+      break;
+    case SEND_ATE0:
+      txChar->setValue("ATE0\r");
+      txChar->notify();
+      elmPhase = WAIT_ATE0_OK;
+      break;
+    case SEND_ATL0:
+      txChar->setValue("ATL0\r");
+      txChar->notify();
+      elmPhase = WAIT_ATL0_OK;
+      break;
+    case SEND_ATST:
+      txChar->setValue("ATST 60\r");
+      txChar->notify();
+      elmPhase = WAIT_ATST_OK;
+      break;
+    case SEND_ATSP:
+      txChar->setValue("ATSP 00\r");
+      txChar->notify();
+      elmPhase = WAIT_ATSP_OK;
+      break;
+    default: break;
+  }
+}
+
+void elmProcessReply(const String &reply)
+{
+  lastDataTime = millis();
+  if (reply.indexOf("OK") >= 0)
+  {
+    switch (elmPhase)
+    {
+      case WAIT_ATZ_OK:    elmPhase = SEND_ATE0; break;
+      case WAIT_ATE0_OK:   elmPhase = SEND_ATL0; break;
+      case WAIT_ATL0_OK:   elmPhase = SEND_ATST; break;
+      case WAIT_ATST_OK:   elmPhase = SEND_ATSP; break;
+      case WAIT_ATSP_OK:
+        elmPhase = ELM_ACTIVE;
+        elmReady = true;
+        break;
+      default: break;
+    }
+    cmdTimer = millis();
+  }
+}
 static void handleSerial() {
   while (Serial.available()) {
     char c = (char)Serial.read();
