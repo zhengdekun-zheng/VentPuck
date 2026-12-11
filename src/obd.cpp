@@ -1,5 +1,4 @@
 // Copyright © Charlie Howard 2026 All rights reserved
-
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include "obd.h"
@@ -9,15 +8,16 @@
 #include <Preferences.h>
 #include <math.h>
 #include <esp_task_wdt.h>
+
 ElmPhase elmPhase = ELM_IDLE;
 uint8_t wakeRetry = 0;
 uint32_t cmdTimer = 0;
 uint32_t lastDataTime = 0;
 bool elmReady = false;
+
 static NimBLEClient* client = nullptr;
 static NimBLERemoteCharacteristic* txChar = nullptr;  // FFF2 (write)
 static NimBLERemoteCharacteristic* rxChar = nullptr;  // FFF1 (notify)
-
 static portMUX_TYPE rxMux = portMUX_INITIALIZER_UNLOCKED;
 static char rxBuf[1024];
 static size_t rxLen = 0;
@@ -169,13 +169,13 @@ static bool connectAdapter() {
   NimBLEScan* scan = NimBLEDevice::getScan();
   scan->setActiveScan(true);
   String want = "OBDII";
-   want.trim();
+  want.trim();
   want.toLowerCase();
   if (want.length()) Log.printf("Scanning for an adapter named '%s' (8 s)...\n", want.c_str());
   else Log.println("Scanning for any BLE OBD adapter (8 s)...");
+
   NimBLEScanResults results = scan->getResults(8000, false);
   esp_task_wdt_reset();
-
   const NimBLEAdvertisedDevice* target = nullptr;
   for (uint32_t i = 0; i < results.getCount(); i++) {
     const NimBLEAdvertisedDevice* d = results.getDevice(i);
@@ -191,14 +191,12 @@ static bool connectAdapter() {
     Log.println("No adapter found. Is it plugged in, with the ignition on?");
     return false;
   }
-
   String targetAddr = target->getAddress().toString().c_str();
   if (targetAddr == "00:00:00:00:00:00") {
     Log.printf("Adapter address resolves to zero (stored bonds: %d), clearing bonds\n", NimBLEDevice::getNumBonds());
     NimBLEDevice::deleteAllBonds();
     return false;
   }
-
   if (client) {
     if (client->isConnected()) client->disconnect();
     NimBLEDevice::deleteClient(client);
@@ -218,9 +216,7 @@ static bool connectAdapter() {
   }
   esp_task_wdt_reset();
   Log.printf("Connected, MTU %u\n", client->getMTU());
-
   Log.printf("Secure connection: %s\n", client->secureConnection() ? "ok" : "not established");
-
   esp_task_wdt_reset();
   Log.println("Services:");
   for (auto* svc : client->getServices(true)) {
@@ -238,7 +234,6 @@ static bool connectAdapter() {
       }
     }
   }
-
   if (!rxChar || !txChar) {
     Log.println("Couldn't find a serial service (FFF0 with FFF1/FFF2, or FFE0 with FFE1).");
     return false;
@@ -276,6 +271,7 @@ static String cmd(const String& c, uint32_t timeoutMs = 5000) {
   bool ok = gotPrompt;
   lastTimedOut = !ok;
   String r = rxTake();
+  elmProcessReply(r);
   r.trim();
   r.replace("\r", "|");
   return ok ? r : r + " [TIMEOUT]";
@@ -300,31 +296,31 @@ static int readPid(uint8_t pid, uint8_t* out, int maxLen) {
 static bool decodePid(uint8_t pid, const uint8_t* d, int n, float& v) {
   if (n < 1) return false;
   switch (pid) {
-    case 0x04:  // engine load
-    case 0x11:  // throttle
-    case 0x2F:  // fuel level
+    case 0x04:
+    case 0x11:
+    case 0x2F:
       v = d[0] * 100.0f / 255.0f;
       return true;
-    case 0x05:  // coolant
-    case 0x0F:  // intake air
-    case 0x46:  // ambient
-    case 0x5C:  // oil temp
+    case 0x05:
+    case 0x0F:
+    case 0x46:
+    case 0x5C:
       v = d[0] - 40.0f;
       return true;
-    case 0x06:  // short fuel trim
-    case 0x07:  // long fuel trim
+    case 0x06:
+    case 0x07:
       v = (d[0] - 128.0f) * 100.0f / 128.0f;
       return true;
-    case 0x0B:  // MAP
-    case 0x33:  // barometric
-    case 0x0D:  // speed
+    case 0x0B:
+    case 0x33:
+    case 0x0D:
       v = d[0];
       return true;
-    case 0x0C:  // RPM
+    case 0x0C:
       if (n < 2) return false;
       v = (d[0] * 256 + d[1]) / 4.0f;
       return true;
-    case 0x14:  // O2 sensor voltage (narrowband)
+    case 0x14:
     case 0x15:
       v = d[0] / 200.0f;
       return true;
@@ -335,7 +331,7 @@ static bool decodePid(uint8_t pid, const uint8_t* d, int n, float& v) {
       if (n < 2) return false;
       v = (d[0] * 256 + d[1]) * 2.0f / 65536.0f;
       return true;
-    case 0x42:  // control module voltage
+    case 0x42:
       if (n < 2) return false;
       v = (d[0] * 256 + d[1]) / 1000.0f;
       return true;
@@ -371,20 +367,13 @@ static bool readDidValue(uint16_t did, float& v) {
   if (readDid(did, d, 4) < 2) return false;
   uint16_t raw = ((uint16_t)d[0] << 8) | d[1];
   switch (did) {
-    case 0x2007:
-      v = ((float)raw - 2730.0f) / 10.0f;
-      return true;
-    case 0x2005:
-      v = raw / 100.0f;
-      return true;
+    case 0x2007: v = ((float)raw - 2730.0f) / 10.0f; return true;
+    case 0x2005: v = raw / 100.0f; return true;
     case 0x2009:
     case 0x2401:
     case 0x240B:
-    case 0x2402:
-      v = raw;
-      return true;
-    default:
-      return false;
+    case 0x2402: v = raw; return true;
+    default: return false;
   }
 }
 
@@ -594,10 +583,8 @@ static void probe() {
   memset(supported, 0, sizeof supported);
   memset(worked, 0, sizeof worked);
   Log.println("\n--- Probing supported PIDs ---");
-
   Log.printf("0100 warm-up -> %s\n", cmd("0100", 10000).c_str());
   Log.printf("ATDP -> %s\n", cmd("ATDP", 3000).c_str());
-
   uint8_t d[8];
   for (int base = 0x00; base <= 0x60; base += 0x20) {
     int n = readPid(base, d, 4);
@@ -610,13 +597,11 @@ static void probe() {
     }
     if (!(d[3] & 0x01)) break;
   }
-
   Log.print("Supported PIDs:");
   for (int p = 1; p <= 0x80; p++) {
     if (supported[p]) Log.printf(" %02X", p);
   }
   Log.println();
-
   Log.println("\nKey readings:");
   for (const KeyPid& k : KEYS) {
     if (!supported[k.pid]) {
@@ -642,7 +627,6 @@ static void pollOnce() {
   uint32_t t0 = millis();
   String line;
   float map = NAN, baro = NAN;
-
   for (const KeyPid& k : KEYS) {
     if (!supported[k.pid]) continue;
     float v;
@@ -662,7 +646,6 @@ static void pollOnce() {
     snprintf(buf, sizeof buf, "%s %.*f%s | ", k.name, decimals(k), v, k.unit);
     line += buf;
   }
-
   static uint32_t cycle = 0;
   bool slow = (cycle++ % 10) == 0;
   float rv;
@@ -693,21 +676,17 @@ static void pollOnce() {
     snprintf(buf, sizeof buf, "Batt %.2fV | ", (float)g_live.batteryV);
     line += buf;
   }
-
   if (!isnan(map)) {
     float b = isnan(baro) ? 101.3f : baro;
     char buf[48];
     snprintf(buf, sizeof buf, "BOOST %.2f bar | ", (map - b) / 100.0f);
     line += buf;
   }
-
   Log.printf("%s%ums\n", line.c_str(), (unsigned)(millis() - t0));
 }
 
 static String lineBuf;
-
 static bool pollAllMode = false;
-
 static float thrZero = NAN;
 static float thrSaved = NAN;
 static float thrRaw = NAN;
@@ -772,35 +751,13 @@ static void pollNeeded() {
     lastSlowRead[bit] = now;
     return true;
   };
-
-  if (need(M_RPM) && readValue(0x0C, v)) {
-    put(g_live.rpm, v);
-    any = true;
-  }
-  if (need(M_SPEED) && readValue(0x0D, v)) {
-    put(g_live.speedKph, v);
-    g_live.speedStamp = millis();
-    any = true;
-  }
-  if (needSlow(M_COOLANT, g_live.coolantC, TEMP_MS) && readValue(0x05, v)) {
-    put(g_live.coolantC, v);
-    any = true;
-  }
+  if (need(M_RPM) && readValue(0x0C, v)) { put(g_live.rpm, v); any = true; }
+  if (need(M_SPEED) && readValue(0x0D, v)) { put(g_live.speedKph, v); g_live.speedStamp = millis(); any = true; }
+  if (needSlow(M_COOLANT, g_live.coolantC, TEMP_MS) && readValue(0x05, v)) { put(g_live.coolantC, v); any = true; }
   if (needSlow(M_OIL, g_live.oilC, TEMP_MS)) {
-    if (renaultOil) {
-      if (readDidValue(0x2007, v)) {
-        put(g_live.oilC, v);
-        any = true;
-      }
-    } else if (bmwOil) {
-      if (bmwReadOil(v)) {
-        put(g_live.oilC, v);
-        any = true;
-      }
-    } else if (worked[0x5C] && readValue(0x5C, v)) {
-      put(g_live.oilC, v);
-      any = true;
-    }
+    if (renaultOil) { if (readDidValue(0x2007, v)) { put(g_live.oilC, v); any = true; } }
+    else if (bmwOil) { if (bmwReadOil(v)) { put(g_live.oilC, v); any = true; } }
+    else if (worked[0x5C] && readValue(0x5C, v)) { put(g_live.oilC, v); any = true; }
   }
   if (need(M_BOOST)) {
     if (renaultBoost) {
@@ -814,42 +771,17 @@ static void pollNeeded() {
       }
     } else {
       if (slow && worked[0x33] && readValue(0x33, v)) g_live.baroKpa = v;
-      if (readValue(0x0B, v)) {
-        put(g_live.mapKpa, v);
-        any = true;
-      }
+      if (readValue(0x0B, v)) { put(g_live.mapKpa, v); any = true; }
     }
   }
   if (needSlow(M_VOLTAGE, g_live.batteryV, VOLT_MS)) {
-    if (renaultVolt) {
-      if (readDidValue(0x2005, v)) {
-        put(g_live.batteryV, v);
-        any = true;
-      }
-    } else {
-      float av = cmd("ATRV", 2000).toFloat();
-      if (av > 0.0f) {
-        put(g_live.batteryV, av);
-        any = true;
-      }
-    }
+    if (renaultVolt) { if (readDidValue(0x2005, v)) { put(g_live.batteryV, v); any = true; } }
+    else { float av = cmd("ATRV", 2000).toFloat(); if (av > 0.0f) { put(g_live.batteryV, av); any = true; } }
   }
-  if (worked[0x0F] && needSlow(M_IAT, g_live.iatC, TEMP_MS) && readValue(0x0F, v)) {
-    put(g_live.iatC, v);
-    any = true;
-  }
-  if (worked[0x04] && need(M_LOAD) && readValue(0x04, v)) {
-    put(g_live.loadPct, v);
-    any = true;
-  }
-  if (worked[0x11] && need(M_THROTTLE) && readValue(0x11, v)) {
-    put(g_live.throttlePct, throttleScaled(v));
-    any = true;
-  }
-  if (worked[0x46] && needSlow(WANT_AMBIENT, g_live.ambientC, TEMP_MS) && readValue(0x46, v)) {
-    put(g_live.ambientC, v);
-    any = true;
-  }
+  if (worked[0x0F] && needSlow(M_IAT, g_live.iatC, TEMP_MS) && readValue(0x0F, v)) { put(g_live.iatC, v); any = true; }
+  if (worked[0x04] && need(M_LOAD) && readValue(0x04, v)) { put(g_live.loadPct, v); any = true; }
+  if (worked[0x11] && need(M_THROTTLE) && readValue(0x11, v)) { put(g_live.throttlePct, throttleScaled(v)); any = true; }
+  if (worked[0x46] && needSlow(WANT_AMBIENT, g_live.ambientC, TEMP_MS) && readValue(0x46, v)) { put(g_live.ambientC, v); any = true; }
   if (!any) delay(30);
   if (millis() - lastLog > 1000) {
     lastLog = millis();
@@ -895,6 +827,7 @@ static void handleDtcCommand() {
     }
   }
 }
+
 void elmStartWakeup()
 {
   elmPhase = SEND_ATZ;
@@ -911,7 +844,6 @@ void elmWakeLoop()
     elmReady = false;
     return;
   }
-
   if (elmPhase == ELM_ACTIVE)
   {
     if (millis() - lastDataTime > NO_DATA_TIMEOUT)
@@ -923,7 +855,6 @@ void elmWakeLoop()
     }
     return;
   }
-
   if (millis() - cmdTimer > CMD_TIMEOUT)
   {
     wakeRetry++;
@@ -947,33 +878,32 @@ void elmWakeLoop()
       }
     }
   }
-
   switch (elmPhase)
   {
     case SEND_ATZ:
-      txChar->setValue("ATZ\r");
-      txChar->notify();
+      cmd("ATZ");
       elmPhase = WAIT_ATZ_OK;
+      cmdTimer = millis();
       break;
     case SEND_ATE0:
-      txChar->setValue("ATE0\r");
-      txChar->notify();
+      cmd("ATE0");
       elmPhase = WAIT_ATE0_OK;
+      cmdTimer = millis();
       break;
     case SEND_ATL0:
-      txChar->setValue("ATL0\r");
-      txChar->notify();
+      cmd("ATL0");
       elmPhase = WAIT_ATL0_OK;
+      cmdTimer = millis();
       break;
     case SEND_ATST:
-      txChar->setValue("ATST 60\r");
-      txChar->notify();
+      cmd("ATST 60");
       elmPhase = WAIT_ATST_OK;
+      cmdTimer = millis();
       break;
     case SEND_ATSP:
-      txChar->setValue("ATSP 00\r");
-      txChar->notify();
+      cmd("ATSP 00");
       elmPhase = WAIT_ATSP_OK;
+      cmdTimer = millis();
       break;
     default: break;
   }
@@ -999,6 +929,7 @@ void elmProcessReply(const String &reply)
     cmdTimer = millis();
   }
 }
+
 static void handleSerial() {
   while (Serial.available()) {
     char c = (char)Serial.read();
@@ -1008,27 +939,14 @@ static void handleSerial() {
     }
     lineBuf.trim();
     if (lineBuf.length()) {
-      if (lineBuf.equalsIgnoreCase("poll off")) {
-        pollEnabled = false;
-        Log.println("Polling off");
-      } else if (lineBuf.equalsIgnoreCase("poll on")) {
-        pollEnabled = true;
-        Log.println("Polling on");
-      } else if (lineBuf.equalsIgnoreCase("poll all")) {
-        pollAllMode = true;
-        Log.println("Polling everything");
-      } else if (lineBuf.equalsIgnoreCase("poll ui")) {
-        pollAllMode = false;
-        Log.println("Polling what the screen needs");
-      } else if (lineBuf.equalsIgnoreCase("probe")) {
-        probe();
-      } else if (lineBuf.equalsIgnoreCase("bmw")) {
-        probeBmw();
-      } else if (lineBuf.equalsIgnoreCase("reinit")) {
-        initAdapter();
-      } else {
-        Log.printf("> %s\n< %s\n", lineBuf.c_str(), cmd(lineBuf).c_str());
-      }
+      if (lineBuf.equalsIgnoreCase("poll off")) { pollEnabled = false; Log.println("Polling off"); }
+      else if (lineBuf.equalsIgnoreCase("poll on")) { pollEnabled = true; Log.println("Polling on"); }
+      else if (lineBuf.equalsIgnoreCase("poll all")) { pollAllMode = true; Log.println("Polling everything"); }
+      else if (lineBuf.equalsIgnoreCase("poll ui")) { pollAllMode = false; Log.println("Polling what the screen needs"); }
+      else if (lineBuf.equalsIgnoreCase("probe")) { probe(); }
+      else if (lineBuf.equalsIgnoreCase("bmw")) { probeBmw(); }
+      else if (lineBuf.equalsIgnoreCase("reinit")) { initAdapter(); }
+      else { Log.printf("> %s\n< %s\n", lineBuf.c_str(), cmd(lineBuf).c_str()); }
     }
     lineBuf = "";
   }
@@ -1037,7 +955,6 @@ static void handleSerial() {
 LiveData g_live;
 WantData g_want;
 DtcStatus g_dtc;
-
 static volatile bool stopping = false;
 static volatile bool stopped = false;
 
@@ -1070,7 +987,6 @@ static void obdTask(void*) {
   NimBLEDevice::setSecurityInitKey(keyDistEnc);
   NimBLEDevice::setSecurityRespKey(keyDistEnc);
   Log.printf("Stored bonds: %d\n", NimBLEDevice::getNumBonds());
-
   for (;;) {
     g_live.state = OBD_SEARCHING;
     esp_task_wdt_reset();
@@ -1100,7 +1016,6 @@ static void obdTask(void*) {
     probe();
     g_live.state = OBD_LIVE;
     elmStartWakeup();
-
     while (!stopping && client && client->isConnected()) {
       esp_task_wdt_reset();
       elmWakeLoop();
