@@ -1,4 +1,3 @@
-// Copyright © Charlie Howard 2026 All rights reserved
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include "obd.h"
@@ -16,8 +15,8 @@ uint32_t lastDataTime = 0;
 bool elmReady = false;
 
 static NimBLEClient* client = nullptr;
-static NimBLERemoteCharacteristic* txChar = nullptr;  // FFF2 (write)
-static NimBLERemoteCharacteristic* rxChar = nullptr;  // FFF1 (notify)
+static NimBLERemoteCharacteristic* txChar = nullptr;
+static NimBLERemoteCharacteristic* rxChar = nullptr;
 static portMUX_TYPE rxMux = portMUX_INITIALIZER_UNLOCKED;
 static char rxBuf[1024];
 static size_t rxLen = 0;
@@ -47,9 +46,17 @@ struct Tracked {
 };
 
 static Tracked tracked[] = {
-    {&g_live.rpm, 0},    {&g_live.speedKph, 0}, {&g_live.coolantC, 0},    {&g_live.oilC, 0},
-    {&g_live.mapKpa, 0}, {&g_live.batteryV, 0}, {&g_live.iatC, 0},        {&g_live.loadPct, 0},
-    {&g_live.throttlePct, 0}, {&g_live.ambientC, 0}};
+    {&g_live.rpm, 0},
+    {&g_live.speedKph, 0},
+    {&g_live.coolantC, 0},
+    {&g_live.oilC, 0},
+    {&g_live.mapKpa, 0},
+    {&g_live.batteryV, 0},
+    {&g_live.iatC, 0},
+    {&g_live.loadPct, 0},
+    {&g_live.throttlePct, 0},
+    {&g_live.ambientC, 0}
+};
 
 static void put(volatile float& f, float v) {
   f = v;
@@ -108,13 +115,7 @@ static const KeyPid KEYS[] = {
 
 static int decimals(const KeyPid& k) {
   switch (k.pid) {
-    case 0x14:
-    case 0x15:
-    case 0x24:
-    case 0x25:
-    case 0x34:
-    case 0x35:
-    case 0x42:
+    case 0x14: case 0x15: case 0x24: case 0x25: case 0x34: case 0x35: case 0x42:
       return 2;
     default:
       return 1;
@@ -185,7 +186,9 @@ static bool connectAdapter() {
                   advertisesSerial(d) ? " serial" : "");
     if (target) continue;
     name.toLowerCase();
-    if (d->getAddress().toString() == "35:FB:6B:71:79:3B" || (want.length() && name.indexOf(want) >= 0) || looksLikeObd(d, name)) target = d;
+    if (want.length() && name.indexOf(want) >= 0) {
+      target = d;
+    }
   }
   if (!target) {
     Log.println("No adapter found. Is it plugged in, with the ignition on?");
@@ -296,47 +299,26 @@ static int readPid(uint8_t pid, uint8_t* out, int maxLen) {
 static bool decodePid(uint8_t pid, const uint8_t* d, int n, float& v) {
   if (n < 1) return false;
   switch (pid) {
-    case 0x04:
-    case 0x11:
-    case 0x2F:
-      v = d[0] * 100.0f / 255.0f;
-      return true;
-    case 0x05:
-    case 0x0F:
-    case 0x46:
-    case 0x5C:
-      v = d[0] - 40.0f;
-      return true;
-    case 0x06:
-    case 0x07:
-      v = (d[0] - 128.0f) * 100.0f / 128.0f;
-      return true;
-    case 0x0B:
-    case 0x33:
-    case 0x0D:
-      v = d[0];
-      return true;
+    case 0x04: case 0x11: case 0x2F:
+      v = d[0] * 100.0f / 255.0f; return true;
+    case 0x05: case 0x0F: case 0x46: case 0x5C:
+      v = d[0] - 40.0f; return true;
+    case 0x06: case 0x07:
+      v = (d[0] - 128.0f) * 100.0f / 128.0f; return true;
+    case 0x0B: case 0x33: case 0x0D:
+      v = d[0]; return true;
     case 0x0C:
       if (n < 2) return false;
-      v = (d[0] * 256 + d[1]) / 4.0f;
-      return true;
-    case 0x14:
-    case 0x15:
-      v = d[0] / 200.0f;
-      return true;
-    case 0x24:
-    case 0x25:
-    case 0x34:
-    case 0x35:
+      v = (d[0] * 256 + d[1]) / 4.0f; return true;
+    case 0x14: case 0x15:
+      v = d[0] / 200.0f; return true;
+    case 0x24: case 0x25: case 0x34: case 0x35:
       if (n < 2) return false;
-      v = (d[0] * 256 + d[1]) * 2.0f / 65536.0f;
-      return true;
+      v = (d[0] * 256 + d[1]) * 2.0f / 65536.0f; return true;
     case 0x42:
       if (n < 2) return false;
-      v = (d[0] * 256 + d[1]) / 1000.0f;
-      return true;
-    default:
-      return false;
+      v = (d[0] * 256 + d[1]) / 1000.0f; return true;
+    default: return false;
   }
 }
 
@@ -369,10 +351,7 @@ static bool readDidValue(uint16_t did, float& v) {
   switch (did) {
     case 0x2007: v = ((float)raw - 2730.0f) / 10.0f; return true;
     case 0x2005: v = raw / 100.0f; return true;
-    case 0x2009:
-    case 0x2401:
-    case 0x240B:
-    case 0x2402: v = raw; return true;
+    case 0x2009: case 0x2401: case 0x240B: case 0x2402: v = raw; return true;
     default: return false;
   }
 }
