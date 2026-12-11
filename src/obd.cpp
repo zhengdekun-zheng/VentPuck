@@ -1099,14 +1099,16 @@ static void obdTask(void*) {
     initAdapter();
     probe();
     g_live.state = OBD_LIVE;
+    elmStartWakeup();
 
     while (!stopping && client && client->isConnected()) {
       esp_task_wdt_reset();
+      elmWakeLoop();
       handleSerial();
       handleDtcCommand();
       pauseActive = pauseRequested;
       if (pauseActive) holdLive();
-      if (pollEnabled && !pauseActive) {
+      if (pollEnabled && !pauseActive && elmReady) {
         if (pollAllMode) pollOnce();
         else pollNeeded();
       } else {
