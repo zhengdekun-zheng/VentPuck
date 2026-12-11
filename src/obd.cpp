@@ -164,10 +164,10 @@ static bool looksLikeObd(const NimBLEAdvertisedDevice* d, const String& lowerNam
 static bool connectAdapter() {
   NimBLEScan* scan = NimBLEDevice::getScan();
   scan->setActiveScan(true);
-  String want = g_settings.adapterName;
+  String want = "OBDII";
   want.trim();
   want.toLowerCase();
-  if (want.length()) Log.printf("Scanning for an adapter named '%s' (8 s)...\n", g_settings.adapterName.c_str());
+  if (want.length()) Log.printf("Scanning for an adapter named '%s' (8 s)...\n", want.c_str());
   else Log.println("Scanning for any BLE OBD adapter (8 s)...");
   NimBLEScanResults results = scan->getResults(8000, false);
   esp_task_wdt_reset();
