@@ -1,66 +1,83 @@
-// Copyright © Charlie Howard 2026 All rights reserved
-
+#pragma once
 #include <Arduino.h>
-#include "display.h"
-#include "touch.h"
-#include "settings.h"
-#include "boot.h"
-#include "sound.h"
-#include "obd.h"
-#include "power.h"
-#include "updater.h"
-#include "version.h"
-#include "sdlog.h"
-#include "rollback.h"
+#include "dtc.h"
 
-void setup() {
-  powerInit();
-  Serial.setTxBufferSize(2048);
-  Serial.begin(115200);
-  Serial.setTxTimeoutMs(0);
-  logInit();
-  rollbackBoot();
-  delay(1500);
-  Log.printf("\nVentPuck %s starting (AMOLED 1.75)\n", FW_VERSION);
-  Log.printf("Chip: %s, PSRAM %u bytes, free heap %u\n", ESP.getChipModel(), (unsigned)ESP.getPsramSize(),
-                (unsigned)ESP.getFreeHeap());
+enum ObdState : uint8_t {
+  OBD_STARTING,
+  OBD_SEARCHING,
+  OBD_CONNECTED,
+  OBD_LIVE
+};
 
-  displayInit();
-  touchInit();
-  settingsInit();
-  displaySetFlipped(g_settings.flipScreen);
-  logApply();
+enum ElmPhase : uint8_t {
+  ELM_IDLE,
+  SEND_ATZ,
+  WAIT_ATZ_OK,
+  SEND_ATE0,
+  WAIT_ATE0_OK,
+  SEND_ATL0,
+  WAIT_ATL0_OK,
+  SEND_ATST,
+  WAIT_ATST_OK,
+  SEND_ATSP,
+  WAIT_ATSP_OK,
+  ELM_ACTIVE
+};
 
-  bootShow();
+#define CMD_TIMEOUT       800
+#define NO_DATA_TIMEOUT   3000
+#define MAX_WAKE_RETRY    3
 
-  for (int i = 0; i < 3; i++) {
-    displayLoop();
-    delay(20);
-  }
-  displaySetBrightness(g_settings.brightness);
-  bootStart();
-  if (g_settings.bootSound) soundPlayBoot(bootRunning() ? 1450 : 0);
+struct LiveData {
+  volatile ObdState state = OBD_STARTING;
+  volatile float rpm = NAN;
+  volatile float speedKph = NAN;
+  volatile float coolantC = NAN;
+  volatile float oilC = NAN;
+  volatile float mapKpa = NAN;
+  volatile float baroKpa = NAN;
+  volatile float batteryV = NAN;
+  volatile float ambientC = NAN;
+  volatile float iatC = NAN;
+  volatile float loadPct = NAN;
+  volatile float throttlePct = NAN;
+  volatile uint32_t speedStamp = 0;
+};
 
-  uint32_t waitStart = millis();
-  while (bootRunning() && millis() - waitStart < 4000) {
-    displayLoop();
-    delay(5);
-  }
+extern LiveData g_live;
+extern ElmPhase elmPhase;
+extern bool elmReady;
+extern uint32_t cmdTimer;
+extern uint32_t lastDataTime;
+extern uint8_t wakeRetry;
 
-  updaterBoot();
+enum Metric : uint8_t {
+  M_BOOST, M_OIL, M_COOLANT, M_RPM, M_SPEED, M_VOLTAGE, M_IAT, M_LOAD, M_THROTTLE
+};
+constexpr int WANT_AMBIENT = 9;
 
-  obdStart();
-  updaterStartBackground();
-}
+struct WantData {
+  volatile uint32_t main = 0x1FF;
+  volatile uint32_t secondary = 0;
+};
+extern WantData g_want;
 
-void loop() {
-  static uint32_t lastBeat = 0;
-  if (millis() - lastBeat > 5000) {
-    lastBeat = millis();
-    Log.printf("alive %lus, free heap %u, free PSRAM %u\n", millis() / 1000, (unsigned)ESP.getFreeHeap(),
-                  (unsigned)ESP.getFreePsram());
-  }
-  rollbackLoop();
-  displayLoop();
-  delay(5);
-}
+enum DtcCommand : uint8_t { DTC_NONE, DTC_SCAN, DTC_CLEAR };
+enum DtcState : uint8_t { DTCS_IDLE, DTCS_SCANNING, DTCS_DONE, DTCS_ERROR, DTCS_CLEARED };
+
+struct DtcStatus {
+  volatile DtcCommand command = DTC_NONE;
+  volatile DtcState state = DTCS_IDLE;
+  volatile int count = 0;
+  char codes[DTC_MAX][6] = {{0}};
+};
+extern DtcStatus g_dtc;
+
+void elmStartWakeup();
+void elmWakeLoop();
+void elmProcessReply(const String &line);
+
+void obdStart();
+void obdStop();
+void obdPause(bool pause);
+bool obdStopped();
