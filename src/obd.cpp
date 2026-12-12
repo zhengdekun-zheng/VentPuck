@@ -162,14 +162,16 @@ static bool advertisesSerial(const NimBLEAdvertisedDevice* d) {
   return d->isAdvertisingService(NimBLEUUID((uint16_t)0xFFF0)) || d->isAdvertisingService(NimBLEUUID((uint16_t)0xFFE0));
 }
 
-// connectAdapter: 无任何固定MAC，只匹配名称 OBDII，大小写不敏感
 static bool connectAdapter() {
   NimBLEScan* scan = NimBLEDevice::getScan();
   scan->setActiveScan(true);
+  // ====扫描提速参数====
+  scan->setInterval(100);
+  scan->setWindow(95);
   const String targetDeviceName = "OBDII";
-  Log.printf("Scanning for BLE device name: '%s' (8s timeout)\n", targetDeviceName.c_str());
+  Log.printf("Scanning for BLE device name: '%s' (2.2s fast scan)\n", targetDeviceName.c_str());
 
-  NimBLEScanResults results = scan->getResults(8000, false);
+  NimBLEScanResults results = scan->getResults(2200, false);
   esp_task_wdt_reset();
   const NimBLEAdvertisedDevice* target = nullptr;
 
@@ -978,11 +980,13 @@ static void obdTask(void*) {
   Log.println("\nVentPuck OBD starting");
   watchdogStart();
   NimBLEDevice::init("VentPuck");
-  NimBLEDevice::setMTU(247);
-  NimBLEDevice::setSecurityAuth(true, false, true);
-  const uint8_t keyDistEnc = 0x01;
-  NimBLEDevice::setSecurityInitKey(keyDistEnc);
-  NimBLEDevice::setSecurityRespKey(keyDistEnc);
+  NimBLEDevice::setMTU(128);
+  //关闭BLE安全认证，适配B26廉价模块
+  //NimBLEDevice::setSecurityAuth(true, false, true);
+  //const uint8_t keyDistEnc = 0x01;
+  //NimBLEDevice::setSecurityInitKey(keyDistEnc);
+  //NimBLEDevice::setSecurityRespKey(keyDistEnc);
+
   Log.printf("Stored bonds: %d\n", NimBLEDevice::getNumBonds());
 
   for (;;) {
@@ -1003,15 +1007,16 @@ static void obdTask(void*) {
       if (connectAdapter()) break;
       esp_task_wdt_reset();
       if (stopping) parkTask();
-      Log.println("Retrying in 3 s...\n");
-      for (int i = 0; i < 30 && !pauseRequested; i++) delay(100);
+      Log.println("Retrying in 1.2 s...\n");
+      for (int i = 0; i < 12 && !pauseRequested; i++) delay(100);
     }
     esp_task_wdt_reset();
     if (stopping) parkTask();
     g_live.state = OBD_CONNECTED;
     lastTimedOut = false;
     initAdapter();
-    probe();
+    //永久注释probe，B26硬件性能不足，批量探测会直接断连；串口可手动输入probe临时调用
+    //probe();
     g_live.state = OBD_LIVE;
     elmStartWakeup();
 
