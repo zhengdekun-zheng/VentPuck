@@ -1,74 +1,49 @@
 #pragma once
 #include <Arduino.h>
-#include "dtc.h"
-enum ObdState : uint8_t {
-  OBD_STARTING,
-  OBD_SEARCHING,
-  OBD_CONNECTED,
-  OBD_LIVE
-};
-enum ElmPhase : uint8_t {
-  ELM_IDLE,
-  SEND_ATZ,
-  WAIT_ATZ_OK,
-  SEND_ATE0,
-  WAIT_ATE0_OK,
-  SEND_ATL0,
-  WAIT_ATL0_OK,
-  SEND_ATST,
-  WAIT_ATST_OK,
-  SEND_ATSP,
-  WAIT_ATSP_OK,
-  ELM_ACTIVE
-};
-#define CMD_TIMEOUT       800
-#define NO_DATA_TIMEOUT   3000
-#define MAX_WAKE_RETRY    3
-#define KEEPALIVE_INTERVAL 2500
+#include <BLEDevice.h>
+#include <BLEUtils.h>
+#include <BLEScan.h>
+
+// 固定目标 MAC
+#define TARGET_OBD_MAC "35:FB:6B:71:79:3B"
+
+// 【务必用 LightBlue 核对 B26 真实 UUID，不对就改这里】
+#define OBD_SERVICE_UUID "0000ffe0-0000-1000-8000-00805f9b34fb"
+#define OBD_CHR_TX_UUID  "0000ffe1-0000-1000-8000-00805f9b34fb"
+#define OBD_CHR_RX_UUID  "0000ffe1-0000-1000-8000-00805f9b34fb"
+
+// 和 VentPuck 原有 g_live 对齐
 struct LiveData {
-  volatile ObdState state = OBD_STARTING;
-  volatile float rpm = NAN;
-  volatile float speedKph = NAN;
-  volatile float coolantC = NAN;
-  volatile float oilC = NAN;
-  volatile float mapKpa = NAN;
-  volatile float baroKpa = NAN;
-  volatile float batteryV = NAN;
-  volatile float ambientC = NAN;
-  volatile float iatC = NAN;
-  volatile float loadPct = NAN;
-  volatile float throttlePct = NAN;
-  volatile uint32_t speedStamp = 0;
+  uint16_t rpm = 0;
+  uint16_t speed = 0;
+  int16_t coolantTemp = 0;
+  bool valid = false;
 };
-extern LiveData g_live;
-extern ElmPhase elmPhase;
-extern bool elmReady;
-extern uint32_t cmdTimer;
-extern uint32_t lastDataTime;
-extern uint8_t wakeRetry;
-extern uint32_t lastKeepAliveTime;
-enum Metric : uint8_t {
-  M_BOOST, M_OIL, M_COOLANT, M_RPM, M_SPEED, M_VOLTAGE, M_IAT, M_LOAD, M_THROTTLE
+
+class OBDManager {
+public:
+  OBDManager();
+  void begin();
+  void loop();
+  bool isObdSessionActive();
+  LiveData getLive();
+
+private:
+  BLEClient *pClient = nullptr;
+  BLERemoteCharacteristic *pChrTx = nullptr;
+  BLERemoteCharacteristic *pChrRx = nullptr;
+
+  bool _bleConnected = false;
+  bool _elmReady = false;
+  unsigned long lastPidPoll = 0;
+  String rxBuffer;
+  LiveData live;
+
+  void startScan();
+  void onBleConnected();
+  void sendElmCmd(const char *cmd);
+  void parseElmLine(String line);
+  void resetAll();
 };
-constexpr int WANT_AMBIENT = 9;
-struct WantData {
-  volatile uint32_t main = 0x1FF;
-  volatile uint32_t secondary = 0;
-};
-extern WantData g_want;
-enum DtcCommand : uint8_t { DTC_NONE, DTC_SCAN, DTC_CLEAR };
-enum DtcState : uint8_t { DTCS_IDLE, DTCS_SCANNING, DTCS_DONE, DTCS_ERROR, DTCS_CLEARED };
-struct DtcStatus {
-  volatile DtcCommand command = DTC_NONE;
-  volatile DtcState state = DTCS_IDLE;
-  volatile int count = 0;
-  char codes[DTC_MAX][6] = {{0}};
-};
-extern DtcStatus g_dtc;
-void elmStartWakeup();
-void elmWakeLoop();
-void elmProcessReply(const String &line);
-void obdStart();
-void obdStop();
-void obdPause(bool pause);
-bool obdStopped();
+
+extern OBDManager obd;
