@@ -8,14 +8,12 @@
 #include <math.h>
 #include <esp_task_wdt.h>
 
-// ========== 固定目标B26 MAC地址 ==========
-#define TARGET_OBD_MAC "35:FB:6B:71:79:3B"
-
 ElmPhase elmPhase = ELM_IDLE;
 uint8_t wakeRetry = 0;
 uint32_t cmdTimer = 0;
 uint32_t lastDataTime = 0;
 bool elmReady = false;
+
 static NimBLEClient* client = nullptr;
 static NimBLERemoteCharacteristic* txChar = nullptr;
 static NimBLERemoteCharacteristic* rxChar = nullptr;
@@ -27,6 +25,7 @@ static bool lastTimedOut = false;
 static bool pollEnabled = true;
 static volatile bool pauseRequested = false;
 static volatile bool pauseActive = false;
+
 static bool supported[256] = {false};
 static bool worked[256] = {false};
 static bool renaultOil = false;
@@ -38,6 +37,7 @@ static float renaultBaroMbar = NAN;
 static bool bmwOil = false;
 static int bmwVariant = 0;
 static int bmwFormula = 0;
+
 static const uint32_t STALE_MS = 10000;
 static const uint32_t WDT_MS = 60000;
 
@@ -45,6 +45,7 @@ struct Tracked {
   volatile float* value;
   uint32_t at;
 };
+
 static Tracked tracked[] = {
     {&g_live.rpm, 0},
     {&g_live.speedKph, 0},
@@ -89,6 +90,7 @@ struct KeyPid {
   const char* name;
   const char* unit;
 };
+
 static const KeyPid KEYS[] = {
     {0x0C, "RPM", "rpm"},
     {0x0D, "Speed", "km/h"},
@@ -160,45 +162,47 @@ static bool advertisesSerial(const NimBLEAdvertisedDevice* d) {
   return d->isAdvertisingService(NimBLEUUID((uint16_t)0xFFF0)) || d->isAdvertisingService(NimBLEUUID((uint16_t)0xFFE0));
 }
 
-static bool looksLikeObd(const NimBLEAdvertisedDevice* d, const String& lowerName) {
-  return lowerName.indexOf("obd") >= 0 || lowerName.indexOf("elm") >= 0 || lowerName.indexOf("vlink") >= 0 ||
-         lowerName.indexOf("vgate") >= 0 || advertisesSerial(d);
-}
-
-// ===================== 【已修改】connectAdapter：固定MAC匹配 35:FB:6B:71:79:3B =====================
+// connectAdapter: 无任何固定MAC，只匹配名称 OBDII，大小写不敏感
 static bool connectAdapter() {
   NimBLEScan* scan = NimBLEDevice::getScan();
   scan->setActiveScan(true);
-  Log.printf("Scanning for fixed MAC: %s (8 s)...\n", TARGET_OBD_MAC);
+  const String targetDeviceName = "OBDII";
+  Log.printf("Scanning for BLE device name: '%s' (8s timeout)\n", targetDeviceName.c_str());
+
   NimBLEScanResults results = scan->getResults(8000, false);
   esp_task_wdt_reset();
   const NimBLEAdvertisedDevice* target = nullptr;
 
   for (uint32_t i = 0; i < results.getCount(); i++) {
     const NimBLEAdvertisedDevice* d = results.getDevice(i);
-    String name = d->getName().c_str();
-    String macFound = d->getAddress().toString().c_str();
-    Log.printf("  found: %s [%s] type %u RSSI %d%s\n",
-                  name.length() ? name.c_str() : "(no name)",
-                  macFound.c_str(), d->getAddress().getType(), d->getRSSI(),
-                  advertisesSerial(d) ? " serial" : "");
+    String devName = d->getName().c_str();
+    String devNameLower = devName;
+    devNameLower.toLowerCase();
+    String wantLower = targetDeviceName;
+    wantLower.toLowerCase();
 
-    if(target) continue;
-    // MAC大小写忽略匹配
-    if(macFound.equalsIgnoreCase(TARGET_OBD_MAC)){
+    Log.printf("  found: %s [%s] type %u RSSI %d%s\n",
+        devName.length() ? devName.c_str() : "(no-name)",
+        d->getAddress().toString().c_str(),
+        d->getAddress().getType(),
+        d->getRSSI(),
+        advertisesSerial(d) ? " serial-service" : "");
+
+    if (target != nullptr) continue;
+    if (devNameLower == wantLower) {
       target = d;
-      Log.printf("--> Matched target MAC %s\n", macFound.c_str());
+      Log.println("*** Matched target device name OBDII ***");
     }
   }
 
   if (!target) {
-    Log.printf("Target MAC %s NOT found. Is B26 plugged in, ignition ON?\n", TARGET_OBD_MAC);
+    Log.println("No OBDII named adapter found. Check ignition ON, adapter powered, phone disconnected from B26.");
     return false;
   }
 
   String targetAddr = target->getAddress().toString().c_str();
   if (targetAddr == "00:00:00:00:00:00") {
-    Log.printf("Adapter address resolves to zero (stored bonds: %d), clearing bonds\n", NimBLEDevice::getNumBonds());
+    Log.printf("Adapter zero address, clearing all BLE bonds (stored bonds:%d)\n", NimBLEDevice::getNumBonds());
     NimBLEDevice::deleteAllBonds();
     return false;
   }
@@ -210,28 +214,32 @@ static bool connectAdapter() {
   }
   rxChar = nullptr;
   txChar = nullptr;
+
   client = NimBLEDevice::createClient();
   if (!client) {
-    Log.println("Couldn't create a BLE client.");
+    Log.println("Failed create NimBLEClient");
     return false;
   }
 
-  Log.printf("Connecting to %s (type %u)...\n", targetAddr.c_str(), target->getAddress().getType());
+  Log.printf("Start connect to %s (addr-type:%u)\n", targetAddr.c_str(), target->getAddress().getType());
   if (!client->connect(target)) {
-    Log.println("Connection failed.");
+    Log.println("BLE connect() returned FAIL");
     return false;
   }
   esp_task_wdt_reset();
-  Log.printf("Connected, MTU %u\n", client->getMTU());
-  Log.printf("Secure connection: %s\n", client->secureConnection() ? "ok" : "not established");
+  Log.printf("BLE connected, MTU:%u\n", client->getMTU());
+  Log.printf("Secure-conn: %s\n", client->secureConnection() ? "yes" : "no");
   esp_task_wdt_reset();
-  Log.println("Services:");
+
+  Log.println("Discovering services...");
   for (auto* svc : client->getServices(true)) {
-    Log.printf("  service %s\n", svc->getUUID().toString().c_str());
+    Log.printf("  SVC %s\n", svc->getUUID().toString().c_str());
     for (auto* chr : svc->getCharacteristics(true)) {
-      Log.printf("    char %s%s%s%s\n", chr->getUUID().toString().c_str(),
-                    chr->canNotify() ? " notify" : "", chr->canWrite() ? " write" : "",
-                    chr->canWriteNoResponse() ? " writeNR" : "");
+      Log.printf("    CHR %s%s%s%s\n",
+          chr->getUUID().toString().c_str(),
+          chr->canNotify() ? " notify" : "",
+          chr->canWrite() ? " write" : "",
+          chr->canWriteNoResponse() ? " writeNR" : "");
       if (uuidHas(svc->getUUID(), "fff0")) {
         if (uuidHas(chr->getUUID(), "fff1")) rxChar = chr;
         if (uuidHas(chr->getUUID(), "fff2")) txChar = chr;
@@ -241,18 +249,18 @@ static bool connectAdapter() {
       }
     }
   }
+
   if (!rxChar || !txChar) {
-    Log.println("Couldn't find a serial service (FFF0 with FFF1/FFF2, or FFE0 with FFE1).");
+    Log.println("ERROR: cannot find serial characteristic (FFF0/FFF1/FFF2 or FFE0/FFE1)");
     return false;
   }
   if (!rxChar->subscribe(true, onNotify)) {
-    Log.println("Couldn't subscribe to notifications.");
+    Log.println("Subscribe notify characteristic FAILED");
     return false;
   }
-  Log.println("Subscribed, link ready.\n");
+  Log.println("BLE link ready, subscribed notify OK");
   return true;
 }
-// =============================================================================================
 
 static bool bleWrite(const String& s) {
   size_t mtu = client->getMTU();
@@ -720,14 +728,16 @@ static void pollNeeded() {
   static uint32_t cycle = 0;
   static uint32_t lastLog = 0;
   uint32_t t0 = millis();
-  bool slow = (cycle++ % 10) == 0;
   uint32_t mainMask = g_want.main;
   uint32_t secMask = g_want.secondary;
   bool any = false;
   float v;
+  bool slow = (cycle++ % 10) == 0;
+
   auto need = [&](int bit) { return (mainMask & (1u << bit)) || (slow && (secMask & (1u << bit))); };
   static uint32_t lastSlowRead[10] = {0};
   uint32_t now = millis();
+
   auto needSlow = [&](int bit, float current, uint32_t everyMs) {
     if (!((mainMask | secMask) & (1u << bit))) return false;
     uint32_t wait = isnan(current) ? 500 : everyMs;
@@ -735,6 +745,7 @@ static void pollNeeded() {
     lastSlowRead[bit] = now;
     return true;
   };
+
   if (need(M_RPM) && readValue(0x0C, v)) { put(g_live.rpm, v); any = true; }
   if (need(M_SPEED) && readValue(0x0D, v)) { put(g_live.speedKph, v); g_live.speedStamp = millis(); any = true; }
   if (needSlow(M_COOLANT, g_live.coolantC, TEMP_MS) && readValue(0x05, v)) { put(g_live.coolantC, v); any = true; }
@@ -766,6 +777,7 @@ static void pollNeeded() {
   if (worked[0x04] && need(M_LOAD) && readValue(0x04, v)) { put(g_live.loadPct, v); any = true; }
   if (worked[0x11] && need(M_THROTTLE) && readValue(0x11, v)) { put(g_live.throttlePct, throttleScaled(v)); any = true; }
   if (worked[0x46] && needSlow(WANT_AMBIENT, g_live.ambientC, TEMP_MS) && readValue(0x46, v)) { put(g_live.ambientC, v); any = true; }
+
   if (!any) delay(30);
   if (millis() - lastLog > 1000) {
     lastLog = millis();
@@ -972,6 +984,7 @@ static void obdTask(void*) {
   NimBLEDevice::setSecurityInitKey(keyDistEnc);
   NimBLEDevice::setSecurityRespKey(keyDistEnc);
   Log.printf("Stored bonds: %d\n", NimBLEDevice::getNumBonds());
+
   for (;;) {
     g_live.state = OBD_SEARCHING;
     esp_task_wdt_reset();
@@ -1001,6 +1014,7 @@ static void obdTask(void*) {
     probe();
     g_live.state = OBD_LIVE;
     elmStartWakeup();
+
     while (!stopping && client && client->isConnected()) {
       esp_task_wdt_reset();
       elmWakeLoop();
