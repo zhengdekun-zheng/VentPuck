@@ -45,7 +45,6 @@ static float cadillacTransC = NAN;
 static const uint32_t STALE_MS = 10000;
 static const uint32_t WDT_MS = 60000;
 
-// B26 目标MAC
 static const char* TARGET_MAC_STR = "35:FB:6B:71:79:3B";
 static const String targetDeviceName = "OBDII";
 
@@ -192,12 +191,10 @@ static bool connectAdapter() {
 
     if(target != nullptr) continue;
 
-    //优先MAC匹配，休眠无广播名字也可以识别
     if(devMac.equalsIgnoreCase(TARGET_MAC_STR)){
       target = d;
       Log.println("*** Matched by TARGET MAC address ***");
     }else{
-      //降级用名称匹配
       String devNameLower = devName; devNameLower.toLowerCase();
       String wantLower = targetDeviceName; wantLower.toLowerCase();
       if(devNameLower == wantLower){
@@ -897,11 +894,10 @@ void elmWakeLoop()
     Log.printf("elmWakeLoop timeout, wakeRetry=%u/%u\n", wakeRetry, MAX_WAKE_RETRY);
     if (wakeRetry >= MAX_WAKE_RETRY)
     {
-      Log.println("ELM handshake MAX_RETRY hit, disconnect BLE for cooldown");
-      if(client && client->isConnected()){
-          client->disconnect();
-      }
-      elmPhase = ELM_IDLE;
+      Log.println("ELM handshake MAX_RETRY hit, keep BLE‑link, reset wake retry");
+      wakeRetry = 0;
+      elmPhase = SEND_ATZ;
+      cmdTimer = millis();
       elmReady = false;
       return;
     }
@@ -1029,7 +1025,12 @@ static void obdTask(void*) {
   Log.println("\nVentPuck OBD starting");
   watchdogStart();
   NimBLEDevice::init("VentPuck");
+
+  // B26兼容BLE参数
+  NimBLEDevice::setConnectionInterval(12,24);
+  NimBLEDevice::setSupervisionTimeout(2000);
   NimBLEDevice::setMTU(128);
+
   Log.printf("Stored bonds: %d\n", NimBLEDevice::getNumBonds());
 
   for (;;) {
@@ -1057,14 +1058,13 @@ static void obdTask(void*) {
 
     esp_task_wdt_reset();
     if (stopping) parkTask();
-    g_live.state = OBD_CONNECTED;
+
+    g_live.state = OBD_LIVE;
     lastTimedOut = false;
 
-    //B26休眠唤醒缓冲延时
     delay(750);
     Log.println("B26 stable delay done, start elm wakeup state‑machine");
     elmStartWakeup();
-    g_live.state = OBD_LIVE;
 
     while (!stopping && client && client->isConnected()) {
       esp_task_wdt_reset();
@@ -1102,8 +1102,8 @@ void obdPause(bool pause) {
     return;
   }
   uint32_t t0 = millis();
-  uint32_t limit = g_live.state == OBD_LIVE ? 3000 : 10000;
-  while (g_live.state != OBD_CONNECTED && !pauseActive && millis() - t0 < limit) delay(20);
+  uint32_t limit = 3000;
+  while (!pauseActive && millis() - t0 < limit) delay(20);
 }
 
 bool obdStopped() { return stopped || g_live.state == OBD_STARTING || g_live.state == OBD_SEARCHING; }
