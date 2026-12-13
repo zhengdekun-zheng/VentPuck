@@ -5,7 +5,6 @@
 enum ObdState : uint8_t {
   OBD_STARTING,
   OBD_SEARCHING,
-  OBD_CONNECTED,
   OBD_LIVE
 };
 
@@ -24,7 +23,6 @@ enum ElmPhase : uint8_t {
   ELM_ACTIVE
 };
 
-// B26休眠适配参数
 #define CMD_TIMEOUT       1500
 #define NO_DATA_TIMEOUT   4000
 #define MAX_WAKE_RETRY    4
