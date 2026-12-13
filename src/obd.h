@@ -1,4 +1,7 @@
-#pragma once
+#ifndef OBD_H
+#define OBD_H
+
+#include <stdint.h>
 #include <Arduino.h>
 #include "dtc.h"
 
@@ -80,3 +83,5 @@ void obdStart();
 void obdStop();
 void obdPause(bool pause);
 bool obdStopped();
+
+#endif
