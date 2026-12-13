@@ -1025,12 +1025,9 @@ static void obdTask(void*) {
   Log.println("\nVentPuck OBD starting");
   watchdogStart();
   NimBLEDevice::init("VentPuck");
-
-  // B26兼容BLE参数
   NimBLEDevice::setConnectionInterval(12,24);
   NimBLEDevice::setSupervisionTimeout(2000);
   NimBLEDevice::setMTU(128);
-
   Log.printf("Stored bonds: %d\n", NimBLEDevice::getNumBonds());
 
   for (;;) {
@@ -1061,7 +1058,6 @@ static void obdTask(void*) {
 
     g_live.state = OBD_LIVE;
     lastTimedOut = false;
-
     delay(750);
     Log.println("B26 stable delay done, start elm wakeup state‑machine");
     elmStartWakeup();
