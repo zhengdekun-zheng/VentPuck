@@ -28,15 +28,23 @@ static volatile bool pauseActive = false;
 
 static bool supported[256] = {false};
 static bool worked[256] = {false};
+
 static bool renaultOil = false;
 static bool renaultBoost = false;
 static bool renaultBaro = false;
 static bool renaultVolt = false;
 static bool boostAbsolute = true;
 static float renaultBaroMbar = NAN;
+
 static bool bmwOil = false;
 static int bmwVariant = 0;
 static int bmwFormula = 0;
+
+// =========凯迪拉克GM新增全局变量==========
+static bool cadillacOil = false;
+static bool cadillacTransTemp = false;
+static float cadillacTransC = NAN;
+// =========================================
 
 static const uint32_t STALE_MS = 10000;
 static const uint32_t WDT_MS = 60000;
@@ -165,16 +173,13 @@ static bool advertisesSerial(const NimBLEAdvertisedDevice* d) {
 static bool connectAdapter() {
   NimBLEScan* scan = NimBLEDevice::getScan();
   scan->setActiveScan(true);
-  // ====扫描提速参数====
   scan->setInterval(100);
   scan->setWindow(95);
   const String targetDeviceName = "OBDII";
   Log.printf("Scanning for BLE device name: '%s' (2.2s fast scan)\n", targetDeviceName.c_str());
-
   NimBLEScanResults results = scan->getResults(2200, false);
   esp_task_wdt_reset();
   const NimBLEAdvertisedDevice* target = nullptr;
-
   for (uint32_t i = 0; i < results.getCount(); i++) {
     const NimBLEAdvertisedDevice* d = results.getDevice(i);
     String devName = d->getName().c_str();
@@ -182,33 +187,28 @@ static bool connectAdapter() {
     devNameLower.toLowerCase();
     String wantLower = targetDeviceName;
     wantLower.toLowerCase();
-
     Log.printf("  found: %s [%s] type %u RSSI %d%s\n",
         devName.length() ? devName.c_str() : "(no-name)",
         d->getAddress().toString().c_str(),
         d->getAddress().getType(),
         d->getRSSI(),
         advertisesSerial(d) ? " serial-service" : "");
-
     if (target != nullptr) continue;
     if (devNameLower == wantLower) {
       target = d;
       Log.println("*** Matched target device name OBDII ***");
     }
   }
-
   if (!target) {
     Log.println("No OBDII named adapter found. Check ignition ON, adapter powered, phone disconnected from B26.");
     return false;
   }
-
   String targetAddr = target->getAddress().toString().c_str();
   if (targetAddr == "00:00:00:00:00:00") {
     Log.printf("Adapter zero address, clearing all BLE bonds (stored bonds:%d)\n", NimBLEDevice::getNumBonds());
     NimBLEDevice::deleteAllBonds();
     return false;
   }
-
   if (client) {
     if (client->isConnected()) client->disconnect();
     NimBLEDevice::deleteClient(client);
@@ -216,13 +216,11 @@ static bool connectAdapter() {
   }
   rxChar = nullptr;
   txChar = nullptr;
-
   client = NimBLEDevice::createClient();
   if (!client) {
     Log.println("Failed create NimBLEClient");
     return false;
   }
-
   Log.printf("Start connect to %s (addr-type:%u)\n", targetAddr.c_str(), target->getAddress().getType());
   if (!client->connect(target)) {
     Log.println("BLE connect() returned FAIL");
@@ -232,7 +230,6 @@ static bool connectAdapter() {
   Log.printf("BLE connected, MTU:%u\n", client->getMTU());
   Log.printf("Secure-conn: %s\n", client->secureConnection() ? "yes" : "no");
   esp_task_wdt_reset();
-
   Log.println("Discovering services...");
   for (auto* svc : client->getServices(true)) {
     Log.printf("  SVC %s\n", svc->getUUID().toString().c_str());
@@ -251,7 +248,6 @@ static bool connectAdapter() {
       }
     }
   }
-
   if (!rxChar || !txChar) {
     Log.println("ERROR: cannot find serial characteristic (FFF0/FFF1/FFF2 or FFE0/FFE1)");
     return false;
@@ -367,6 +363,8 @@ static bool readDidValue(uint16_t did, float& v) {
     case 0x2007: v = ((float)raw - 2730.0f) / 10.0f; return true;
     case 0x2005: v = raw / 100.0f; return true;
     case 0x2009: case 0x2401: case 0x240B: case 0x2402: v = raw; return true;
+    case 0x1154: v = raw - 40.0f; return true;  //凯迪拉克机油温
+    case 0x1940: v = raw - 40.0f; return true;  //凯迪拉克变速箱油温
     default: return false;
   }
 }
@@ -429,6 +427,23 @@ static void probeRenault() {
   if (!renaultOil && !renaultBoost && !renaultBaro && !renaultVolt) {
     Log.println("  No replies, going back to standard OBD addressing");
     cmd("ATSH7DF", 3000);
+  }
+}
+
+static void probeCadillac()
+{
+  Log.println("\n--- Cadillac / GM PCM service22 requests (ATSH7E0) ---");
+  cmd("ATSH7E0",3000);
+  float v;
+  cadillacOil = testDid(0x1154, "Cadillac Engine Oil Temp", "C", v);
+  if(cadillacOil) put(g_live.oilC, v);
+  cadillacTransTemp = testDid(0x1940, "Cadillac Trans Temp", "C", v);
+  if(cadillacTransTemp) cadillacTransC = v;
+
+  if(!cadillacOil && !cadillacTransTemp)
+  {
+    Log.println("  Cadillac DID no reply, revert standard OBD address ATSH7DF");
+    cmd("ATSH7DF",3000);
   }
 }
 
@@ -557,8 +572,11 @@ static void printSummary() {
   summaryLine("RPM", worked[0x0C], "PID 0C");
   summaryLine("Speed", worked[0x0D], "PID 0D");
   summaryLine("Coolant", worked[0x05], "PID 05");
-  summaryLine("Oil temp", worked[0x5C] || renaultOil || bmwOil,
-              worked[0x5C] ? "PID 5C" : (renaultOil ? "Renault request 22 2007" : (bmwOil ? "BMW request 22 4402" : "not available")));
+  summaryLine("Oil temp", worked[0x5C] || renaultOil || bmwOil || cadillacOil,
+              worked[0x5C] ? "PID 5C"
+              : (renaultOil ? "Renault request 22 2007"
+              : (bmwOil ? "BMW request 22 4402"
+              : (cadillacOil ? "Cadillac GM‑DID 221154" : "not available"))));
   summaryLine("Boost", worked[0x0B] || renaultBoost,
               renaultBoost ? "Renault boost pressure 22 2401"
                            : (worked[0x33] ? "MAP 0B minus baro 33"
@@ -612,6 +630,7 @@ static void probe() {
   }
   if (g_settings.vehicle == "meganers3" || g_settings.vehicle == "clio4rs" || g_settings.vehicle == "megane4rs") probeRenault();
   if (g_settings.vehicle == "bmwe8x" || g_settings.vehicle == "bmwe8xturbo") probeBmw();
+  if(g_settings.vehicle == "cadillac") probeCadillac();
   printSummary();
   if (supported[0x0D]) speedRate(3000);
   Log.println("--- Probe done ---\n");
@@ -735,11 +754,9 @@ static void pollNeeded() {
   bool any = false;
   float v;
   bool slow = (cycle++ % 10) == 0;
-
   auto need = [&](int bit) { return (mainMask & (1u << bit)) || (slow && (secMask & (1u << bit))); };
   static uint32_t lastSlowRead[10] = {0};
   uint32_t now = millis();
-
   auto needSlow = [&](int bit, float current, uint32_t everyMs) {
     if (!((mainMask | secMask) & (1u << bit))) return false;
     uint32_t wait = isnan(current) ? 500 : everyMs;
@@ -752,7 +769,8 @@ static void pollNeeded() {
   if (need(M_SPEED) && readValue(0x0D, v)) { put(g_live.speedKph, v); g_live.speedStamp = millis(); any = true; }
   if (needSlow(M_COOLANT, g_live.coolantC, TEMP_MS) && readValue(0x05, v)) { put(g_live.coolantC, v); any = true; }
   if (needSlow(M_OIL, g_live.oilC, TEMP_MS)) {
-    if (renaultOil) { if (readDidValue(0x2007, v)) { put(g_live.oilC, v); any = true; } }
+    if (cadillacOil) { if(readDidValue(0x1154, v)) { put(g_live.oilC, v); any = true; } }
+    else if (renaultOil) { if (readDidValue(0x2007, v)) { put(g_live.oilC, v); any = true; } }
     else if (bmwOil) { if (bmwReadOil(v)) { put(g_live.oilC, v); any = true; } }
     else if (worked[0x5C] && readValue(0x5C, v)) { put(g_live.oilC, v); any = true; }
   }
@@ -858,9 +876,13 @@ void elmWakeLoop()
     wakeRetry++;
     if (wakeRetry >= MAX_WAKE_RETRY)
     {
-      wakeRetry = 0;
-      cmdTimer = millis() + 3000;
-      elmPhase = SEND_ATZ;
+      Log.println("ELM握手多次失败，主动断开BLE，触发重新扫描，避免蓝灯卡死");
+      if(client && client->isConnected()){
+          client->disconnect();
+      }
+      elmPhase = ELM_IDLE;
+      elmReady = false;
+      return;
     }
     else
     {
@@ -910,7 +932,13 @@ void elmWakeLoop()
 void elmProcessReply(const String &reply)
 {
   lastDataTime = millis();
-  if (reply.indexOf("OK") >= 0)
+  //报文清洗：清除提示符>、|符号，trim空格换行，实现模糊匹配OK
+  String clean = reply;
+  clean.replace(">","");
+  clean.replace("|","");
+  clean.trim();
+
+  if (clean.indexOf("OK") >= 0)
   {
     switch (elmPhase)
     {
@@ -981,14 +1009,7 @@ static void obdTask(void*) {
   watchdogStart();
   NimBLEDevice::init("VentPuck");
   NimBLEDevice::setMTU(128);
-  //关闭BLE安全认证，适配B26廉价模块
-  //NimBLEDevice::setSecurityAuth(true, false, true);
-  //const uint8_t keyDistEnc = 0x01;
-  //NimBLEDevice::setSecurityInitKey(keyDistEnc);
-  //NimBLEDevice::setSecurityRespKey(keyDistEnc);
-
   Log.printf("Stored bonds: %d\n", NimBLEDevice::getNumBonds());
-
   for (;;) {
     g_live.state = OBD_SEARCHING;
     esp_task_wdt_reset();
@@ -1014,9 +1035,9 @@ static void obdTask(void*) {
     if (stopping) parkTask();
     g_live.state = OBD_CONNECTED;
     lastTimedOut = false;
-    initAdapter();
-    //永久注释probe，B26硬件性能不足，批量探测会直接断连；串口可手动输入probe临时调用
-    //probe();
+
+    delay(750);
+    Log.println("B26 stable delay done, start elm wakeup state machine");
     g_live.state = OBD_LIVE;
     elmStartWakeup();
 
