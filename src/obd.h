@@ -24,7 +24,7 @@ enum ElmPhase : uint8_t {
   ELM_ACTIVE
 };
 
-// 适配B26拉长超时时间
+// 适配B26拉长握手超时
 #define CMD_TIMEOUT       1500
 #define NO_DATA_TIMEOUT   4000
 #define MAX_WAKE_RETRY    3
