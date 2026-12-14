@@ -45,6 +45,7 @@ struct Tracked {
   volatile float* value;
   uint32_t at;
 };
+
 static Tracked tracked[] = {
     {&g_live.rpm, 0},
     {&g_live.speedKph, 0},
@@ -89,6 +90,7 @@ struct KeyPid {
   const char* name;
   const char* unit;
 };
+
 static const KeyPid KEYS[] = {
     {0x0C, "RPM", "rpm"},
     {0x0D, "Speed", "km/h"},
@@ -121,13 +123,21 @@ static int decimals(const KeyPid& k) {
   }
 }
 
+// ========== 修改onNotify：增加原始RX十六进制打印调试B26 ==========
 static void onNotify(NimBLERemoteCharacteristic*, uint8_t* data, size_t len, bool) {
   portENTER_CRITICAL(&rxMux);
+  Serial.printf("[BLE RX RAW] ");
+  for(size_t i=0;i<len;i++){
+    Serial.printf("%02X ", data[i]);
+  }
+  Serial.println();
+
   for (size_t i = 0; i < len; i++) {
     char c = (char)data[i];
     if (c == '>') {
       gotPrompt = true;
-    } else if (rxLen < sizeof rxBuf - 1) {
+    }
+    if (rxLen < sizeof rxBuf - 1) {
       rxBuf[rxLen++] = c;
     }
   }
@@ -173,6 +183,7 @@ static bool connectAdapter() {
   want.toLowerCase();
   if (want.length()) Log.printf("Scanning for an adapter named '%s' (8 s)...\n", want.c_str());
   else Log.println("Scanning for any BLE OBD adapter (8 s)...");
+
   NimBLEScanResults results = scan->getResults(8000, false);
   esp_task_wdt_reset();
   const NimBLEAdvertisedDevice* target = nullptr;
@@ -259,6 +270,7 @@ static bool bleWrite(const String& s) {
   return true;
 }
 
+// ========== 核心修改cmd()：兼容B26没有'>'提示符，检测OK也视为应答成功 ==========
 static String cmd(const String& c, uint32_t timeoutMs = 5000) {
   if (lastTimedOut) {
     uint32_t t0 = millis();
@@ -266,10 +278,22 @@ static String cmd(const String& c, uint32_t timeoutMs = 5000) {
   }
   rxClear();
   if (!client || !txChar || !bleWrite(c + "\r")) return "WRITE FAILED";
+
   uint32_t start = millis();
-  while (!gotPrompt && millis() - start < timeoutMs) delay(5);
-  esp_task_wdt_reset();
-  bool ok = gotPrompt;
+  bool foundOk = false;
+  while ((!gotPrompt) && (millis() - start < timeoutMs)) {
+    portENTER_CRITICAL(&rxMux);
+    String temp(rxBuf, rxLen);
+    if(temp.indexOf("OK") >=0){
+      foundOk = true;
+    }
+    portEXIT_CRITICAL(&rxMux);
+    if(foundOk) break;
+    delay(5);
+    esp_task_wdt_reset();
+  }
+
+  bool ok = gotPrompt || foundOk;
   lastTimedOut = !ok;
   String r = rxTake();
   elmProcessReply(r);
@@ -560,7 +584,7 @@ static void probe() {
   memset(supported, 0, sizeof supported);
   memset(worked, 0, sizeof worked);
   Log.println("\n--- Probing supported PIDs ---");
-  Log.printf("0100 warm-up -> %s\n", cmd("0100", 10000).c_str());
+  Log.printf("0100 warm‑up -> %s\n", cmd("0100", 10000).c_str());
   Log.printf("ATDP -> %s\n", cmd("ATDP", 3000).c_str());
   uint8_t d[8];
   for (int base = 0x00; base <= 0x60; base += 0x20) {
@@ -582,15 +606,15 @@ static void probe() {
   Log.println("\nKey readings:");
   for (const KeyPid& k : KEYS) {
     if (!supported[k.pid]) {
-      Log.printf("  %-18s (01%02X): NOT supported\n", k.name, k.pid);
+      Log.printf("  %‑18s (01%02X): NOT supported\n", k.name, k.pid);
       continue;
     }
     float v;
     if (readValue(k.pid, v)) {
       worked[k.pid] = true;
-      Log.printf("  %-18s (01%02X): supported, %.*f %s\n", k.name, k.pid, decimals(k), v, k.unit);
+      Log.printf("  %‑18s (01%02X): supported, %.*f %s\n", k.name, k.pid, decimals(k), v, k.unit);
     } else {
-      Log.printf("  %-18s (01%02X): supported, but no usable reply\n", k.name, k.pid);
+      Log.printf("  %‑18s (01%02X): supported, but no usable reply\n", k.name, k.pid);
     }
   }
   if (g_settings.vehicle == "meganers3" || g_settings.vehicle == "clio4rs" || g_settings.vehicle == "megane4rs") probeRenault();
@@ -728,17 +752,14 @@ static void pollNeeded() {
     lastSlowRead[bit] = now;
     return true;
   };
-
   if (need(M_RPM) && readValue(0x0C, v)) { put(g_live.rpm, v); any = true; }
   if (need(M_SPEED) && readValue(0x0D, v)) { put(g_live.speedKph, v); g_live.speedStamp = millis(); any = true; }
   if (needSlow(M_COOLANT, g_live.coolantC, TEMP_MS) && readValue(0x05, v)) { put(g_live.coolantC, v); any = true; }
-
   if (needSlow(M_OIL, g_live.oilC, TEMP_MS)) {
     if (renaultOil) { if (readDidValue(0x2007, v)) { put(g_live.oilC, v); any = true; } }
     else if (bmwOil) { if (bmwReadOil(v)) { put(g_live.oilC, v); any = true; } }
     else if (worked[0x5C] && readValue(0x5C, v)) { put(g_live.oilC, v); any = true; }
   }
-
   if (need(M_BOOST)) {
     if (renaultBoost) {
       if (slow && renaultBaro && readDidValue(0x2009, v)) renaultBaroMbar = v;
@@ -754,17 +775,14 @@ static void pollNeeded() {
       if (readValue(0x0B, v)) { put(g_live.mapKpa, v); any = true; }
     }
   }
-
   if (needSlow(M_VOLTAGE, g_live.batteryV, VOLT_MS)) {
     if (renaultVolt) { if (readDidValue(0x2005, v)) { put(g_live.batteryV, v); any = true; } }
     else { float av = cmd("ATRV", 2000).toFloat(); if (av > 0.0f) { put(g_live.batteryV, av); any = true; } }
   }
-
   if (worked[0x0F] && needSlow(M_IAT, g_live.iatC, TEMP_MS) && readValue(0x0F, v)) { put(g_live.iatC, v); any = true; }
   if (worked[0x04] && need(M_LOAD) && readValue(0x04, v)) { put(g_live.loadPct, v); any = true; }
   if (worked[0x11] && need(M_THROTTLE) && readValue(0x11, v)) { put(g_live.throttlePct, throttleScaled(v)); any = true; }
   if (worked[0x46] && needSlow(WANT_AMBIENT, g_live.ambientC, TEMP_MS) && readValue(0x46, v)) { put(g_live.ambientC, v); any = true; }
-
   if (!any) delay(30);
   if (millis() - lastLog > 1000) {
     lastLog = millis();
@@ -817,6 +835,7 @@ void elmStartWakeup()
   wakeRetry = 0;
   cmdTimer = millis();
   elmReady = false;
+  Log.println("[elmStartWakeup] Begin ELM handshake");
 }
 
 void elmWakeLoop()
@@ -831,6 +850,7 @@ void elmWakeLoop()
   {
     if (millis() - lastDataTime > NO_DATA_TIMEOUT)
     {
+      Log.println("[elmWakeLoop] NO_DATA_TIMEOUT, restart handshake");
       elmReady = false;
       elmPhase = SEND_ATZ;
       wakeRetry = 0;
@@ -838,10 +858,11 @@ void elmWakeLoop()
     }
     return;
   }
+
   if (millis() - cmdTimer > CMD_TIMEOUT)
   {
     wakeRetry++;
-    Log.printf("elmWakeLoop timeout, wakeRetry=%u/%u\n", wakeRetry, MAX_WAKE_RETRY);
+    Log.printf("elmWakeLoop timeout, wakeRetry=%u/%u, currentPhase=%d\n", wakeRetry, MAX_WAKE_RETRY, (int)elmPhase);
     if (wakeRetry >= MAX_WAKE_RETRY)
     {
       Log.println("ELM handshake MAX_RETRY hit, keep BLE‑link, reset wake retry");
@@ -869,26 +890,31 @@ void elmWakeLoop()
   switch (elmPhase)
   {
     case SEND_ATZ:
+      Log.println("[elmWakeLoop] Send ATZ");
       cmd("ATZ");
       elmPhase = WAIT_ATZ_OK;
       cmdTimer = millis();
       break;
     case SEND_ATE0:
+      Log.println("[elmWakeLoop] Send ATE0");
       cmd("ATE0");
       elmPhase = WAIT_ATE0_OK;
       cmdTimer = millis();
       break;
     case SEND_ATL0:
+      Log.println("[elmWakeLoop] Send ATL0");
       cmd("ATL0");
       elmPhase = WAIT_ATL0_OK;
       cmdTimer = millis();
       break;
     case SEND_ATST:
+      Log.println("[elmWakeLoop] Send ATST 60");
       cmd("ATST 60");
       elmPhase = WAIT_ATST_OK;
       cmdTimer = millis();
       break;
     case SEND_ATSP:
+      Log.println("[elmWakeLoop] Send ATSP 00");
       cmd("ATSP 00");
       elmPhase = WAIT_ATSP_OK;
       cmdTimer = millis();
@@ -900,6 +926,7 @@ void elmWakeLoop()
 void elmProcessReply(const String &reply)
 {
   lastDataTime = millis();
+  Log.printf("[elmProcessReply] reply=\"%s\"\n", reply.c_str());
   if (reply.indexOf("OK") >= 0)
   {
     switch (elmPhase)
@@ -981,7 +1008,6 @@ static void obdTask(void*) {
   for (;;) {
     g_live.state = OBD_SEARCHING;
     esp_task_wdt_reset();
-
     for (;;) {
       esp_task_wdt_reset();
       if (stopping) parkTask();
@@ -1000,10 +1026,8 @@ static void obdTask(void*) {
       Log.println("Retrying in 3 s...\n");
       for (int i = 0; i < 30 && !pauseRequested; i++) delay(100);
     }
-
     esp_task_wdt_reset();
     if (stopping) parkTask();
-
     g_live.state = OBD_LIVE;
     lastTimedOut = false;
     delay(750);
@@ -1025,7 +1049,6 @@ static void obdTask(void*) {
       }
       if (!pauseActive) expireStale();
     }
-
     if (stopping) parkTask();
     Log.println("Disconnected, reconnecting...");
     clearLive();
