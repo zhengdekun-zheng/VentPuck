@@ -1,5 +1,5 @@
 // Copyright © Charlie Howard 2026 All rights reserved
-
+#include "ui_theme/ui.h"
 #include <Arduino.h>
 #include "display.h"
 #include "touch.h"
