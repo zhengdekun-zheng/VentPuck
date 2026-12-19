@@ -1,4 +1,5 @@
 // Copyright © Charlie Howard 2026 All rights reserved
+#include "ui_theme/ui.h"
 #include "boot.h"
 #include "sdlog.h"
 #include <Arduino.h>
