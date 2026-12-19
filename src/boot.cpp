@@ -1,5 +1,4 @@
 // Copyright © Charlie Howard 2026 All rights reserved
-
 #include "boot.h"
 #include "sdlog.h"
 #include <Arduino.h>
@@ -9,15 +8,12 @@
 #include "settings.h"
 #include "obd.h"
 #include "ui.h"
-
 LV_FONT_DECLARE(font_wordmark);
 LV_FONT_DECLARE(font_digits);
-
 extern "C" {
 extern const uint8_t logo_default_png[];
 extern const size_t logo_default_png_len;
 }
-
 static const int SCREEN = 466;
 static const int CX = 233;
 static const int CY = 175;
@@ -25,7 +21,6 @@ static const int LOGO_PX = 208;
 static const int IRIS_END = 300;
 static const int RING_R = 400;
 static const int TOTAL_MS = 2700;
-
 static lv_obj_t *logoObj, *wordObj, *ringObj;
 static lv_img_dsc_t logoDsc;
 static lv_img_dsc_t logoScaled;
@@ -33,17 +28,13 @@ static uint8_t* logoBuf = nullptr;
 static int baseZoom = 256;
 static lv_anim_t bootAnim;
 static uint32_t bootStartMs = 0;
-
 static uint32_t be32(const uint8_t* p) {
   return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
 }
-
 static float clamp01(float x) { return x < 0 ? 0 : (x > 1 ? 1 : x); }
 static float easeOut(float x) { float u = 1.0f - x; return 1.0f - u * u * u; }
 static float easeIn(float x) { return x * x * x; }
-
 static int irisR = 1;
-
 static void ringDraw(lv_event_t* e) {
   if (irisR >= RING_R) return;
   lv_draw_ctx_t* ctx = lv_event_get_draw_ctx(e);
@@ -58,12 +49,10 @@ static void ringDraw(lv_event_t* e) {
                  (lv_coord_t)(CY + RING_R - 1)};
   lv_draw_rect(ctx, &d, &a);
 }
-
 static int halfW(int r, int dy) {
   if (dy >= r) return -1;
   return (int)ceilf(sqrtf((float)(r * r - dy * dy)));
 }
-
 static void invalidateIris(int r0, int r1) {
   const int BAND = 40;
   lv_obj_t* scr = lv_scr_act();
@@ -89,11 +78,9 @@ static void invalidateIris(int r0, int r1) {
     }
   }
 }
-
 static void bootTick(void*, int32_t t) {
   static int lastZoom = -1, lastOpa = -1, lastWordOpa = -1;
   float fade = clamp01(t / 500.0f);
-
   float s = (t < 1300) ? 1.0f : (1.0f - easeIn(clamp01((t - 1300) / 900.0f)));
   if (s <= 0.06f) {
     if (!lv_obj_has_flag(logoObj, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(logoObj, LV_OBJ_FLAG_HIDDEN);
@@ -110,14 +97,12 @@ static void bootTick(void*, int32_t t) {
       lastOpa = opa;
     }
   }
-
   float wf = fade * (1.0f - clamp01((t - 1300) / 450.0f));
   int wopa = (int)(wf * 255.0f);
   if (wopa != lastWordOpa) {
     lv_obj_set_style_text_opa(wordObj, (lv_opa_t)wopa, 0);
     lastWordOpa = wopa;
   }
-
   float p = clamp01((t - 1500) / 1100.0f);
   int r = 1 + (int)((IRIS_END - 1) * easeOut(p));
   if (r != irisR) {
@@ -127,7 +112,6 @@ static void bootTick(void*, int32_t t) {
     invalidateIris(r0, r1);
   }
 }
-
 static void bootDone(lv_anim_t*) {
   lv_obj_del(ringObj);
   lv_obj_del(logoObj);
@@ -138,8 +122,11 @@ static void bootDone(lv_anim_t*) {
     logoBuf = nullptr;
   }
   Log.printf("Boot animation finished after %u ms\n", (unsigned)(millis() - bootStartMs));
-}
 
+  // ============新增：开机动画结束，加载SquareLine做的速度仪表Screen1============
+  ui_Screen1_screen_init();
+  lv_scr_load(ui_Screen1);
+}
 static bool prescaleLogo(int& outW, int& outH) {
   lv_img_decoder_dsc_t dec;
   if (lv_img_decoder_open(&dec, &logoDsc, lv_color_black(), 0) != LV_RES_OK || !dec.img_data) {
@@ -192,7 +179,6 @@ static bool prescaleLogo(int& outW, int& outH) {
     }
   }
   lv_img_decoder_close(&dec);
-
   memset(&logoScaled, 0, sizeof logoScaled);
   logoScaled.header.cf = LV_IMG_CF_TRUE_COLOR_ALPHA;
   logoScaled.header.w = tw;
@@ -204,7 +190,6 @@ static bool prescaleLogo(int& outW, int& outH) {
   outH = th;
   return true;
 }
-
 static void buildBoot(lv_obj_t* scr) {
   const uint8_t* data = g_logoPng ? g_logoPng : logo_default_png;
   size_t len = g_logoPng ? g_logoLen : logo_default_png_len;
@@ -214,7 +199,6 @@ static void buildBoot(lv_obj_t* scr) {
   logoDsc.header.h = be32(data + 20);
   logoDsc.data_size = len;
   logoDsc.data = data;
-
   const lv_img_dsc_t* logoSrc = &logoDsc;
   int w = logoDsc.header.w, h = logoDsc.header.h;
   if (prescaleLogo(w, h)) {
@@ -225,7 +209,6 @@ static void buildBoot(lv_obj_t* scr) {
     baseZoom = 256 * LOGO_PX / big;
     if (baseZoom < 8) baseZoom = 8;
   }
-
   ringObj = lv_obj_create(scr);
   lv_obj_remove_style_all(ringObj);
   lv_obj_clear_flag(ringObj, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
@@ -233,7 +216,6 @@ static void buildBoot(lv_obj_t* scr) {
   lv_obj_set_pos(ringObj, CX - RING_R, CY - RING_R);
   lv_obj_add_event_cb(ringObj, ringDraw, LV_EVENT_DRAW_MAIN, nullptr);
   irisR = 1;
-
   logoObj = lv_img_create(scr);
   lv_img_set_src(logoObj, logoSrc);
   lv_img_set_antialias(logoObj, false);
@@ -241,7 +223,6 @@ static void buildBoot(lv_obj_t* scr) {
   lv_img_set_zoom(logoObj, baseZoom);
   lv_obj_set_pos(logoObj, CX - w / 2, CY - h / 2);
   lv_obj_set_style_img_opa(logoObj, LV_OPA_TRANSP, 0);
-
   wordObj = lv_label_create(scr);
   lv_label_set_recolor(wordObj, true);
   ThemeColours theme = uiTheme();
@@ -255,7 +236,6 @@ static void buildBoot(lv_obj_t* scr) {
   lv_obj_set_style_text_align(wordObj, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_set_style_text_letter_space(wordObj, 3, 0);
   lv_obj_set_style_text_opa(wordObj, LV_OPA_TRANSP, 0);
-
   lv_anim_init(&bootAnim);
   lv_anim_set_var(&bootAnim, ringObj);
   lv_anim_set_exec_cb(&bootAnim, bootTick);
@@ -264,7 +244,6 @@ static void buildBoot(lv_obj_t* scr) {
   lv_anim_set_path_cb(&bootAnim, lv_anim_path_linear);
   lv_anim_set_ready_cb(&bootAnim, bootDone);
 }
-
 static void warmUp() {
   lv_obj_set_style_img_opa(logoObj, LV_OPA_COVER, 0);
   lv_obj_set_style_text_opa(wordObj, LV_OPA_COVER, 0);
@@ -274,7 +253,6 @@ static void warmUp() {
   lv_obj_set_style_text_opa(wordObj, LV_OPA_TRANSP, 0);
   lv_refr_now(nullptr);
 }
-
 void bootShow() {
   lv_obj_t* scr = lv_scr_act();
   lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
@@ -285,12 +263,10 @@ void bootShow() {
     warmUp();
   }
 }
-
 void bootStart() {
   if (!logoObj) return;
   bootStartMs = millis();
   lv_anim_start(&bootAnim);
   Log.println("Boot animation started");
 }
-
 bool bootRunning() { return logoObj != nullptr; }
