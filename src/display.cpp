@@ -47,10 +47,8 @@ void displayInit() {
   lv_disp_drv_register(&dispDrv);
 
   // 你的开机画面
-  ui_show_Screenboot();
   lv_timer_handler();
   delay(1500);
-  ui_show_Screen1();
   lv_timer_handler();
 }
 
