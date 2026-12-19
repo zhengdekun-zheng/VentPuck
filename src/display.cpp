@@ -6,7 +6,6 @@
 #include <lvgl.h>
 #include "Arduino_GFX_Library.h"
 #include "pin_config.h"
-#include "ui_theme/ui.h"
 
 static Arduino_DataBus* bus = new Arduino_ESP32QSPI(LCD_CS, LCD_SCLK, LCD_SDIO0, LCD_SDIO1, LCD_SDIO2, LCD_SDIO3);
 static Arduino_CO5300* gfx = new Arduino_CO5300(bus, LCD_RESET, 0 /* rotation */, LCD_WIDTH, LCD_HEIGHT, 6, 0, 0, 0);
